@@ -74,13 +74,34 @@ jobs:
           - { name: clang-cl, toolset: clang-cl }
     steps:
       - uses: actions/checkout@v7
+      - name: Install LLVM 22+ (the MSVC STL refuses older clang-cl)
+        if: matrix.toolset == 'clang-cl'
+        shell: pwsh
+        # The image ships LLVM 20.1.8 and the bundled VS clang-cl is older still,
+        # while MSVC 14.52's STL hard-errors ("STL1000: Unexpected compiler
+        # version, expected Clang 22 or newer"). Install the first release that
+        # satisfies it, and fail loudly rather than building with the old one.
+        run: |
+          $exe = 'C:\Program Files\LLVM\bin\clang-cl.exe'
+          function Get-MajorVersion([string]$path) {
+            if (-not (Test-Path $path)) { return 0 }
+            $text = (& $path --version) -join "`n"
+            if ($text -match 'clang version (\d+)\.') { return [int]$Matches[1] }
+            return 0
+          }
+          if ((Get-MajorVersion $exe) -lt 22) {
+            choco install llvm --version=22.1.8 --yes --no-progress --force
+          }
+          $major = Get-MajorVersion $exe
+          Write-Host "clang-cl major version: $major"
+          if ($major -lt 22) { throw "clang-cl $major is older than the 22 the MSVC STL requires" }
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
       - name: Compile + run contract tests
         shell: pwsh
         run: |
-          $cxx = if ("${{ matrix.toolset }}" -eq "clang-cl") { "clang-cl" } else { "cl" }
+          $cxx = if ("${{ matrix.toolset }}" -eq "clang-cl") { 'C:\Program Files\LLVM\bin\clang-cl.exe' } else { "cl" }
           $defs = "/O2 /std:c++17 /EHsc /Iinclude ${{ matrix.defs }}"
           & $cxx $defs.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) tests/backend_contract.cpp /Fe:backend_contract.exe
           & $cxx $defs.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) tests/mutual_exclusion.cpp   /Fe:mutual_exclusion.exe
@@ -111,94 +132,6 @@ jobs:
           ./backend_contract.exe --rounds 15 --iters 3000
           ./mutual_exclusion.exe --iters 20000
 
-  mingw-upstream-probe:
-    # Runs weekly, never on push or pull request: day to day it has nothing to
-    # say. It compiles the library against libstdc++/winpthreads (RSM_BACKEND_STD)
-    # and runs tests/backend_contract.cpp there. That backend lets a reader and a
-    # writer be inside at the same time, so the contract test failing is the
-    # EXPECTED outcome: this job stays green while the upstream defect exists and
-    # turns red the day it disappears, which is the only day anyone has to act.
-    name: expected-fail / mingw winpthreads (red = upstream fixed)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-
-      # Build and run in the msys2 shell, which is where g++ is on PATH. The
-      # verdict is written to files so the step below can decide, in pwsh, which
-      # way round the exit code should go.
-      - name: Build and run the probe against the defective backend
-        shell: msys2 {0}
-        run: |
-          set +e
-          g++ -O2 -std=c++17 -pthread -DRSM_BACKEND_STD -Iinclude tests/backend_contract.cpp -o backend_contract_std.exe
-          if [ $? -ne 0 ]; then echo build-failed > probe.status; exit 0; fi
-          ./backend_contract_std.exe --rounds 15 --iters 3000 > probe.log 2>&1
-          rc=$?
-          echo "$rc" > probe.status
-          exit 0
-
-      - name: Expect the contract to be violated
-        shell: pwsh
-        run: |
-          if (-not (Test-Path probe.status)) { throw "the probe produced no verdict" }
-          $status = (Get-Content probe.status -Raw).Trim()
-          $tail = if (Test-Path probe.log) { (Get-Content probe.log | Select-Object -Last 10) -join "`n" } else { "(no output)" }
-          Write-Host $tail
-
-          $summary = $env:GITHUB_STEP_SUMMARY
-
-          if ($status -eq "build-failed") {
-            @(
-              '### The probe does not build',
-              '',
-              'This is a real failure, not the expected one: `tests/backend_contract.cpp` no longer',
-              'compiles with `-DRSM_BACKEND_STD`.'
-            ) | Add-Content -Path $summary
-            Write-Host "::error::The probe does not build with -DRSM_BACKEND_STD."
-            exit 1
-          }
-
-          if ($status -ne "0") {
-            @(
-              '### Expected failure observed - nothing to do',
-              '',
-              '`-DRSM_BACKEND_STD` builds on libstdc++/winpthreads `std::shared_mutex`, which lets a',
-              'reader and a writer be inside at the same time. `tests/backend_contract.cpp` failing here',
-              'is the point of this job: it proves the upstream defect is still there.',
-              '',
-              'This job turns **red** only if the contract starts passing - that is the day the defect',
-              'is gone, and the job (plus the `RSM_BACKEND_STD` escape hatch) can be deleted.',
-              '',
-              '```',
-              $tail,
-              '```'
-            ) | Add-Content -Path $summary
-            Write-Host "::notice::Contract violated as expected (exit $status) - upstream defect still present."
-            exit 0
-          }
-
-          @(
-            '### The upstream defect is gone',
-            '',
-            '`tests/backend_contract.cpp` passed against libstdc++/winpthreads. Either the toolchain',
-            'fixed its rwlock, or `RSM_BACKEND_STD` no longer selects it. Delete this job, and decide',
-            'whether `RSM_BACKEND_STD` still has a purpose.',
-            '',
-            '```',
-            $tail,
-            '```'
-          ) | Add-Content -Path $summary
-          Write-Host "::error::The winpthreads backend now honours the contract. Delete this expected-failure job (and revisit RSM_BACKEND_STD)."
-          exit 1
-
   contract-unix:
     if: github.event_name != 'pull_request'  # full-matrix cell: main/weekly only
     name: contract / ${{ matrix.name }}
@@ -210,7 +143,7 @@ jobs:
         include:
           - { name: ubuntu-gcc,   os: ubuntu-latest, cxx: g++ }
           - { name: ubuntu-clang, os: ubuntu-latest, cxx: clang++ }
-          - { name: macos-arm64,  os: macos-14,      cxx: clang++ } # Apple Silicon
+          - { name: macos-arm64,  os: macos-latest,  cxx: clang++ } # Apple Silicon (arm64)
           # Intel macOS was dropped: the `macos-13` label stopped provisioning
           # (its jobs sat queued for 10+ min while every other cell finished) and
           # the replacement, `macos-15-intel`, is preview-only. Add it back as an
@@ -244,6 +177,27 @@ jobs:
           - { name: clang-cl-x64,         arch: x64, cfg: Release, cxx: clang-cl }
     steps:
       - uses: actions/checkout@v7
+      - name: Install LLVM 22+ (the MSVC STL refuses older clang-cl)
+        if: matrix.cxx == 'clang-cl'
+        shell: pwsh
+        # The image ships LLVM 20.1.8 and the bundled VS clang-cl is older still,
+        # while MSVC 14.52's STL hard-errors ("STL1000: Unexpected compiler
+        # version, expected Clang 22 or newer"). Install the first release that
+        # satisfies it, and fail loudly rather than building with the old one.
+        run: |
+          $exe = 'C:\Program Files\LLVM\bin\clang-cl.exe'
+          function Get-MajorVersion([string]$path) {
+            if (-not (Test-Path $path)) { return 0 }
+            $text = (& $path --version) -join "`n"
+            if ($text -match 'clang version (\d+)\.') { return [int]$Matches[1] }
+            return 0
+          }
+          if ((Get-MajorVersion $exe) -lt 22) {
+            choco install llvm --version=22.1.8 --yes --no-progress --force
+          }
+          $major = Get-MajorVersion $exe
+          Write-Host "clang-cl major version: $major"
+          if ($major -lt 22) { throw "clang-cl $major is older than the 22 the MSVC STL requires" }
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}
@@ -254,7 +208,10 @@ jobs:
         # run of this matrix), and the VS generator silently ignores CXX, so the
         # clang-cl cell would quietly build with cl. Ninja honours both.
         run: |
-          if ("${{ matrix.cxx }}" -ne "") { $env:CC = "${{ matrix.cxx }}"; $env:CXX = "${{ matrix.cxx }}" }
+          if ("${{ matrix.cxx }}" -ne "") {
+            $env:CC = 'C:\Program Files\LLVM\bin\clang-cl.exe'
+            $env:CXX = $env:CC
+          }
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.cfg }} `
                 -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" `
                 -DRSM_BUILD_TESTS=ON -DRSM_BUILD_EXAMPLES=ON
@@ -290,7 +247,12 @@ jobs:
   build-linux:
     if: github.event_name != 'pull_request'  # full-matrix cell: main/weekly only
     name: suite / linux / ${{ matrix.name }}
-    runs-on: ubuntu-latest
+    # The clang cells pin 24.04: on the current ubuntu-latest (26.04) the
+    # clang-17 + libc++-17 combination no longer links (the compiler ABI check
+    # dies with "linker command failed"), and 24.04 is where those packages are
+    # a matched set. Failing over to a newer clang would change what the cell
+    # tests, so pin the OS instead.
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -298,8 +260,8 @@ jobs:
         include:
           - { name: gcc-13, cxx: g++-13, apt: g++-13 }
           - { name: gcc-11, cxx: g++-11, apt: g++-11 } # older libstdc++ shared_mutex paths
-          - { name: clang-libstdcxx, cxx: clang++-17, apt: "clang-17" }
-          - { name: clang-libcxx, cxx: clang++-17, apt: "clang-17 libc++-17-dev libc++abi-17-dev", stdlib: "-stdlib=libc++" }
+          - { name: clang-libstdcxx, cxx: clang++-17, apt: "clang-17", os: ubuntu-24.04 }
+          - { name: clang-libcxx, cxx: clang++-17, apt: "clang-17 libc++-17-dev libc++abi-17-dev", stdlib: "-stdlib=libc++", os: ubuntu-24.04 }
     steps:
       - uses: actions/checkout@v7
       - name: Install toolchain
@@ -344,7 +306,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos-14-arm64, os: macos-14 } # Apple libc++, arm64 (see the note in contract-unix)
+          - { name: macos-latest-arm64, os: macos-latest } # Apple libc++, arm64 (see the note in contract-unix)
     steps:
       - uses: actions/checkout@v7
       - name: Configure, build, test

@@ -271,15 +271,14 @@ in the message (a commit).
   deduplicate them without deciding which signal to lose. Do not add a job to
   the build workflows "because it is convenient": it is paid on every push by
   everyone.
-- **`RSM_BACKEND_STD` is the wrong default on MinGW.** libstdc++'s
-  `std::shared_mutex` there is built on winpthreads, which grants two exclusive
-  owners, so the header auto-selects the native SRWLOCK backend on `__MINGW32__`.
-  One weekly job - `expected-fail / mingw winpthreads (red = upstream fixed)` -
-  builds the probe binary with `-DRSM_BACKEND_STD` and asserts the contract is
-  **still violated**. It is green while the defect exists and turns red when the
-  toolchain fixes itself; that red is the instruction to delete the job. Do not
-  flip it back into a push-time failure: a permanently red cell teaches everyone
-  to ignore red.
+- **`RSM_BACKEND_STD` no longer differs on MinGW.** libstdc++'s `std::shared_mutex`
+  there is built on winpthreads, which used to grant two exclusive owners; the
+  header still auto-selects the native SRWLOCK backend on `__MINGW32__`. One weekly
+  job - `expected-fail / mingw winpthreads (red = upstream fixed)` - watched for
+  the day the defect disappeared, and went red on 2026-12-14 (`backend_contract`
+  reported 0 violations over 210504 and 348736 operations). That red was its
+  instruction to be deleted, which it was. If a future toolchain regresses, re-add
+  the probe as a scheduled job; never make it a push-time failure.
 - **Benchmark automation** commits only `benchmarks/results/compare-ci-*.md`:
   the scheduled run (`update_mode: auto-merge`, the default) pushes that commit
   through the API, so no pull request is involved. The weekly run uses

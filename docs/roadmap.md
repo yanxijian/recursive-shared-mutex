@@ -122,9 +122,9 @@ the standard's trade-off and a fair backend costs readers.
 - Backend contract tests (`tests/backend_contract.cpp`, `tests/mutual_exclusion.cpp`),
   framework-free so any toolchain can be checked with one compiler call.
 - The platform matrix in [`.github/workflows/platform-matrix.yml`](../.github/workflows/platform-matrix.yml),
-  plus one weekly `expected-fail` probe that keeps the MinGW winpthreads defect honest: green
-  while the defect exists, red the day upstream fixes it. (No cell count here: the number in
-  this sentence went stale twice.)
+  plus one weekly `expected-fail` probe that kept the MinGW winpthreads defect honest: green
+  while the defect existed, red the day upstream fixed it. That day came on 2026-12-14, so
+  the probe is gone. (No cell count here: the number in this sentence went stale twice.)
 - MinGW defaults to the native SRWLOCK backend (v0.3.0).
 - Compile-time knobs: `RSM_SHARED_SLOT_COUNT`, `RSM_VERSION`, `RSM_NO_DEBUG_ASSERT`,
   `RSM_BACKEND_STD`.
