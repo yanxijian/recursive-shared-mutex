@@ -2,7 +2,7 @@
 
 [English](platform-notes.md) · **简体中文**
 
-<!-- translated-from: docs/platform-notes.md sha256:2378fc0461aa -->
+<!-- translated-from: docs/platform-notes.md sha256:459bd8b4156e -->
 
 所有数字都在同一台 Windows x64 主机上测得（争用场景 8 线程，`-O2`/`/O2`，非争用场景 2 M 次迭代）。
 绝对值与机器强相关；重要的是**比值**和通过/失败结果。`S7` 的比值取 5 轮交错 1 秒测量的中位数，
@@ -80,9 +80,11 @@ MinGW 那一行是 `RSM_BACKEND_STD`；原生后端在第 6 节达到 1.52×。�
 | MinGW-GCC `RSM_BACKEND_STD` | **失败**（原语后端） | 通过（阻塞路径占主导） |
 | clang + libstdc++/winpthreads（与 `RSM_BACKEND_STD` 同后端） | **失败** | 通过 |
 
-CI 如何看住这件事：`.github/workflows/platform-matrix.yml` 每周跑一个 job
+CI 如何看住这件事：`.github/workflows/platform-matrix.yml` 曾经每周跑一个 job
 `expected-fail / mingw winpthreads (red = upstream fixed)`，它用 `RSM_BACKEND_STD` 构建，并**期望**契约被违反。
-缺陷存在时它是绿的，只有当工具链不再违反契约时才变红；那说明可以删掉它了。
+2026-12-14 那次它变红了（`backend_contract` 在 210504 与 348736 次操作上都是 0 违规），
+这正是它被写出来要给的信号，于是该 job 已删除。`__MINGW32__` 仍然默认选原生 SRWLOCK 后端；
+将来某个工具链若重新出现该缺陷，请重新加回这个探针，并让它保持定时运行，而不是变成 push 时的失败项。
 
 32 位细节：`sizeof(rsm::RecursiveSharedMutex)` 降到 16，`lock+unlock` 为 7.9 ns，`std::recursive_mutex` 为 9.7 ns
 ——在那个配置上，包装层比它替换掉的东西更快。

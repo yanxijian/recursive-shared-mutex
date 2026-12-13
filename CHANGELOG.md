@@ -15,10 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The rule checker flags a newline between two Chinese characters in the translated documents: Markdown renders it as a space. Break after punctuation, a Latin word or inline code.
 ### Changed
 
+- CI: retired the weekly `expected-fail / mingw winpthreads (red = upstream fixed)`
+  probe. It was written to turn red the day librime's winpthreads backend stopped
+  violating the contract, and did so on 2026-12-14 (`backend_contract` reported 0
+  violations over 210504 and 348736 operations). `__MINGW32__` still defaults to the
+  native SRWLOCK backend; a future regression should re-add the probe as a scheduled
+  job, not as a push-time failure.
 - Repository rules are enforced by the shared [RepoRules](https://github.com/yanxijian/RepoRules)
   checker instead of the repo-local scripts/check_repo_rules.py: the checker is vendored as
-  scripts/repo_rules.py, the policy lives in 
-epo-rules.json, and hygiene.yml fails when the
+  scripts/repo_rules.py, the policy lives in `repo-rules.json`, and hygiene.yml fails when the
   vendored copy falls behind upstream. Same rules and same files; the local checker and its unit
   tests are removed.
 ## [v0.4.1] - 2026-10-18

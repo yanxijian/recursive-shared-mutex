@@ -97,11 +97,14 @@ window is the `unlock`/`try_lock` interleaving.
 | MinGW-GCC `RSM_BACKEND_STD` | **fail** (raw backend) | pass (blocking paths dominate) |
 | clang + libstdc++/winpthreads (same backend as `RSM_BACKEND_STD`) | **fail** | pass |
 
-How CI watches this: `.github/workflows/platform-matrix.yml` runs one weekly job,
-`expected-fail / mingw winpthreads (red = upstream fixed)`, which builds against
-`RSM_BACKEND_STD` and **expects** the contract to be violated. It is green while the
-defect exists and turns red only when the toolchain stops violating the contract,
-which is the signal to delete it.
+How CI watches this: `.github/workflows/platform-matrix.yml` used to run one weekly job,
+`expected-fail / mingw winpthreads (red = upstream fixed)`, which built against
+`RSM_BACKEND_STD` and **expected** the contract to be violated. It went red on
+2026-12-14 (`backend_contract` reported 0 violations over 210504 and 348736
+operations), which is the signal it existed to give, so the job was deleted.
+`__MINGW32__` still selects the native SRWLOCK backend by default; if a future
+toolchain regresses, re-add the probe as a scheduled job rather than a push-time
+failure.
 
 32-bit detail: `sizeof(rsm::RecursiveSharedMutex)` drops to 16, `lock+unlock` is
 7.9 ns and `std::recursive_mutex` 9.7 ns — on that configuration the wrapper is
