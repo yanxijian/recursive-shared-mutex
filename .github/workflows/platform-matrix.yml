@@ -143,7 +143,7 @@ jobs:
         include:
           - { name: ubuntu-gcc,   os: ubuntu-latest, cxx: g++ }
           - { name: ubuntu-clang, os: ubuntu-latest, cxx: clang++ }
-          - { name: macos-arm64,  os: macos-14,      cxx: clang++ } # Apple Silicon
+          - { name: macos-arm64,  os: macos-latest,  cxx: clang++ } # Apple Silicon (arm64)
           # Intel macOS was dropped: the `macos-13` label stopped provisioning
           # (its jobs sat queued for 10+ min while every other cell finished) and
           # the replacement, `macos-15-intel`, is preview-only. Add it back as an
@@ -306,7 +306,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos-14-arm64, os: macos-14 } # Apple libc++, arm64 (see the note in contract-unix)
+          - { name: macos-latest-arm64, os: macos-latest } # Apple libc++, arm64 (see the note in contract-unix)
     steps:
       - uses: actions/checkout@v7
       - name: Configure, build, test
