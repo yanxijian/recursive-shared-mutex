@@ -74,13 +74,31 @@ jobs:
           - { name: clang-cl, toolset: clang-cl }
     steps:
       - uses: actions/checkout@v7
+      - name: Install LLVM (the MSVC STL refuses clang-cl older than 22)
+        if: matrix.toolset == 'clang-cl'
+        shell: pwsh
+        # Prefer the image's standalone LLVM over the clang-cl bundled with the
+        # VS toolset: the bundled one lags, and MSVC 14.52's STL hard-errors
+        # ("expected Clang 22 or newer") when it is older. Fall back to a fresh
+        # install on images that do not ship it, and fail loudly rather than
+        # silently building with the old one.
+        run: |
+          $exe = 'C:\Program Files\LLVM\bin\clang-cl.exe'
+          if (-not (Test-Path $exe)) {
+            choco install llvm --yes --no-progress
+          }
+          if (-not (Test-Path $exe)) { throw "clang-cl not found at $exe" }
+          $ver = (& $exe --version) -join "`n"
+          Write-Host $ver
+          if ($ver -notmatch 'clang version (\d+)\.') { throw "cannot parse clang-cl version" }
+          if ([int]$Matches[1] -lt 22) { throw "clang-cl $($Matches[1]) is older than the 22 the MSVC STL requires" }
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
       - name: Compile + run contract tests
         shell: pwsh
         run: |
-          $cxx = if ("${{ matrix.toolset }}" -eq "clang-cl") { "clang-cl" } else { "cl" }
+          $cxx = if ("${{ matrix.toolset }}" -eq "clang-cl") { 'C:\Program Files\LLVM\bin\clang-cl.exe' } else { "cl" }
           $defs = "/O2 /std:c++17 /EHsc /Iinclude ${{ matrix.defs }}"
           & $cxx $defs.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) tests/backend_contract.cpp /Fe:backend_contract.exe
           & $cxx $defs.Split(' ', [StringSplitOptions]::RemoveEmptyEntries) tests/mutual_exclusion.cpp   /Fe:mutual_exclusion.exe
@@ -156,6 +174,19 @@ jobs:
           - { name: clang-cl-x64,         arch: x64, cfg: Release, cxx: clang-cl }
     steps:
       - uses: actions/checkout@v7
+      - name: Install LLVM (the MSVC STL refuses clang-cl older than 22)
+        if: matrix.cxx == 'clang-cl'
+        shell: pwsh
+        run: |
+          $exe = 'C:\Program Files\LLVM\bin\clang-cl.exe'
+          if (-not (Test-Path $exe)) {
+            choco install llvm --yes --no-progress
+          }
+          if (-not (Test-Path $exe)) { throw "clang-cl not found at $exe" }
+          $ver = (& $exe --version) -join "`n"
+          Write-Host $ver
+          if ($ver -notmatch 'clang version (\d+)\.') { throw "cannot parse clang-cl version" }
+          if ([int]$Matches[1] -lt 22) { throw "clang-cl $($Matches[1]) is older than the 22 the MSVC STL requires" }
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}
@@ -166,7 +197,10 @@ jobs:
         # run of this matrix), and the VS generator silently ignores CXX, so the
         # clang-cl cell would quietly build with cl. Ninja honours both.
         run: |
-          if ("${{ matrix.cxx }}" -ne "") { $env:CC = "${{ matrix.cxx }}"; $env:CXX = "${{ matrix.cxx }}" }
+          if ("${{ matrix.cxx }}" -ne "") {
+            $env:CC = 'C:\Program Files\LLVM\bin\clang-cl.exe'
+            $env:CXX = $env:CC
+          }
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.cfg }} `
                 -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" `
                 -DRSM_BUILD_TESTS=ON -DRSM_BUILD_EXAMPLES=ON
@@ -202,7 +236,12 @@ jobs:
   build-linux:
     if: github.event_name != 'pull_request'  # full-matrix cell: main/weekly only
     name: suite / linux / ${{ matrix.name }}
-    runs-on: ubuntu-latest
+    # The clang cells pin 24.04: on the current ubuntu-latest (26.04) the
+    # clang-17 + libc++-17 combination no longer links (the compiler ABI check
+    # dies with "linker command failed"), and 24.04 is where those packages are
+    # a matched set. Failing over to a newer clang would change what the cell
+    # tests, so pin the OS instead.
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -210,8 +249,8 @@ jobs:
         include:
           - { name: gcc-13, cxx: g++-13, apt: g++-13 }
           - { name: gcc-11, cxx: g++-11, apt: g++-11 } # older libstdc++ shared_mutex paths
-          - { name: clang-libstdcxx, cxx: clang++-17, apt: "clang-17" }
-          - { name: clang-libcxx, cxx: clang++-17, apt: "clang-17 libc++-17-dev libc++abi-17-dev", stdlib: "-stdlib=libc++" }
+          - { name: clang-libstdcxx, cxx: clang++-17, apt: "clang-17", os: ubuntu-24.04 }
+          - { name: clang-libcxx, cxx: clang++-17, apt: "clang-17 libc++-17-dev libc++abi-17-dev", stdlib: "-stdlib=libc++", os: ubuntu-24.04 }
     steps:
       - uses: actions/checkout@v7
       - name: Install toolchain
