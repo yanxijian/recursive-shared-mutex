@@ -21,7 +21,9 @@ plus a small optional companion header for writer-starvation metrics.
 - `tests/` - Catch2 suite, plus three framework-free binaries
   (`backend_contract`, `mutual_exclusion`, `model_check`) that any toolchain can
   build with one compiler call.
-- `examples/`, `benchmarks/`, `docs/`.
+- `examples/`, `benchmarks/`, `docs/`. The long-form contract (state model,
+  invariants, backend requirement, thread-binding constraint) lives in
+  `docs/contracts.md`; the top of the header keeps its summary.
 
 The recursion state lives in each instance plus a per-thread slot table. The
 underlying `std::shared_mutex` is **never re-entered by the same thread** - that
@@ -36,6 +38,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure --timeout 180
 
 python3 scripts/repo_rules.py check --config repo-rules.json      # repository rules (fast, run before pushing)
+python3 scripts/check_doc_numbers.py     # versions, test count, benchmark ratios in docs (hygiene.yml)
 clang-format --dry-run -Werror <files>   # the exact list is in .github/workflows/hygiene.yml
 ```
 
@@ -92,6 +95,8 @@ analysis all miss it. `#include <windows.h>` in a header is fine - it is the
 `project(... VERSION x.y.z)` in `CMakeLists.txt` and
 `RSM_VERSION_MAJOR/MINOR/PATCH` in the header must match. They drifted once
 (0.1.0 vs the released v0.2.1) and broke `find_package(recursive_shared_mutex 0.2 REQUIRED)`.
+`scripts/check_doc_numbers.py` also checks the README `GIT_TAG`s, version rows and
+slot-table default, the documented test count, and the S7 benchmark ratios.
 
 ### R6 - `CHANGELOG.md` keeps an `## [Unreleased]` section **[CI]**
 

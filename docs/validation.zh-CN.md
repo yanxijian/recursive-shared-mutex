@@ -2,7 +2,7 @@
 
 [English](validation.md) · **简体中文**
 
-<!-- translated-from: docs/validation.md sha256:b1fea07e55e3 -->
+<!-- translated-from: docs/validation.md sha256:ae3b57accbc4 -->
 
 这页定义本仓库里"已验证"是什么意思、证据怎么记录，以及证据**不**覆盖什么。
 soak workflow 的规模按这里定；`verification/soak-history.md` 是账本。
@@ -37,7 +37,7 @@ soak workflow 的规模按这里定；`verification/soak-history.md` 是账本�
 
 **第一层——每次发布**（0.4.x 已满足）：
 
-- 每个 CI cell 的 `ctest` 绿（v0.4.1 为 30 个测试）。
+- 每个 CI cell 的 `ctest` 绿（v0.4.1 为 29 个测试，启用 `RSM_BUILD_STRESS=ON` 时为 30 个）。
 - 发布周的每晚 soak 绿，seed 由 run id 派生。
 - 至少一个 8 job-hours 的已记录批次，零违规。
 

@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Check repository rules
         run: python3 scripts/repo_rules.py check --config repo-rules.json
+      - name: Check documented numbers
+        run: python3 scripts/check_doc_numbers.py
       - uses: actions/checkout@v7
         with:
           repository: yanxijian/RepoRules

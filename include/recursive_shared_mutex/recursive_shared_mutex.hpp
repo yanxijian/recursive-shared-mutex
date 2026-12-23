@@ -7,28 +7,50 @@
 #include <system_error>
 #include <thread>
 
-// Compile-time knobs (all optional; the defaults are what the benchmarks and the
-// documented semantics assume).
+// C++17 header-only recursive shared_mutex.
 //
-//   RSM_VERSION / RSM_VERSION_MAJOR/MINOR/PATCH
-//     Version of this header, for consumers that pull it via FetchContent and
-//     can only see the file, not the CMake package. Keep in sync with
-//     project(VERSION) in CMakeLists.txt.
+// The long-form contract - state model, compile-time knobs, measurements, the
+// rejected designs and why - lives in docs/contracts.md. The summary below is
+// what a reader or editor of this file must not miss:
 //
-//   RSM_SHARED_SLOT_COUNT (default 256)
-//     Per-thread cap on distinct mutexes tracked for shared recursion. One slot
-//     is 16 bytes of thread-local storage, so the default costs 4 KB per thread
-//     that ever locks - lock() and try_lock() read the table too, not just
-//     readers. Lower it (64 -> 1 KB) on thread-heavy or embedded targets; raise
-//     it if one thread really holds more than 256 distinct shared locks at once.
-//     IMPORTANT: this value is part of the class definition - it sizes the slot
-//     table. Every translation unit in the program must use the same value.
-//     Setting it per-target or per-file is an ODR violation (IFNDR), not a
-//     supported layout: the linker may merge one definition and silently give
-//     the other TUs a table of the wrong size.
-//
-//   RSM_NO_DEBUG_ASSERT
-//     Disables the debug-only checks (destruction while locked).
+//   STATE. Exclusive recursion is counted on the instance (owner_,
+//     exclusive_count_, under_exclusive_); shared recursion is counted in a
+//     per-thread table of POD slots keyed by the mutex address. Active slots
+//     stay dense in [0, used) with depth > 0 and are recycled on unlock to
+//     zero. The table is constant-initialized thread_local: no heap, no
+//     thread_local destructor.
+//   NEVER RE-ENTER THE BACKEND (R10). Every recursion is intercepted before
+//     the backend is touched; the same thread using the underlying lock twice
+//     is undefined behaviour per [thread.sharedmutex].
+//   TLS TABLE. Only its own thread mutates the table, and a blocked
+//     mtx_.lock_shared() suspends that thread, so the slotTable() reference
+//     held across the call is safe. Anything that could mutate the table in
+//     between (callbacks, coroutines resuming on this thread, state moved out
+//     of TLS) breaks that silently - see docs/contracts.md, Pointer stability.
+//   NO HEAP IN TLS DESTRUCTORS. Freeing heap memory from a thread_local
+//     destructor corrupts the heap on thread exit under MinGW-w64 GCC 13.2
+//     (emutls). Keep the slot table POD.
+//   BACKEND. The backend must keep mutual exclusion and must refuse try_lock()
+//     while the calling thread already holds the mutex shared; lock() reads
+//     that refusal as an upgrade attempt. tests/backend_contract.cpp checks
+//     both. MinGW over winpthreads honours neither, so MinGW defaults to the
+//     native SRWLOCK backend (RSM_BACKEND_STD opts out).
+//   EXCEPTIONS are required: misuse and slot-table exhaustion throw
+//     std::system_error (a mismatched unlock reached from an RAII destructor
+//     therefore terminates). clang-cl needs /EHsc.
+//   THREAD-BINDING CONSTRAINT (R1). All shared-recursion accounting is bound
+//     to OS native threads: a task that resumes on another physical thread
+//     strands its slot and starves writers. docs/contracts.md lists what is
+//     forbidden and what is safe.
+//   CROSS-MODULE. Each module has its own TLS slot table. A mutex's
+//     lock_shared/unlock_shared sequence must stay inside one module's TLS
+//     domain; crossing a DLL/EXE boundary is undefined behaviour, not just a
+//     stranded slot. examples/cross_module_hazard/ reproduces it.
+//   ESCAPE VALVE: intentionally not provided (it would allow a double release
+//     of the backend lock; see docs/contracts.md and docs/migration.md).
+//   KNOBS: RSM_SHARED_SLOT_COUNT (default 256; program-wide - ODR), RSM_VERSION*,
+//     RSM_NO_DEBUG_ASSERT, RSM_BACKEND_SRWLOCK, RSM_BACKEND_STD,
+//     RSM_NO_THREAD_MIGRATION_NOTICE. Full table in docs/contracts.md.
 #define RSM_VERSION_MAJOR 0
 #define RSM_VERSION_MINOR 4
 #define RSM_VERSION_PATCH 1
@@ -37,73 +59,6 @@
 #ifndef RSM_SHARED_SLOT_COUNT
 #define RSM_SHARED_SLOT_COUNT 256
 #endif
-
-// C++17 header-only recursive shared_mutex.
-// Exclusive: atomic owner id + owner-only counters on the instance.
-// Shared recursion: a per-thread table of POD slots keyed by the mutex
-//   address (constant-initialized thread_local: no heap allocation, no
-//   thread_local destructor). INVARIANT: active slots are dense in
-//   [0, used) and every active slot has depth > 0 (unlock-to-zero recycles
-//   the slot via swap-with-last compaction; the destructor path does too).
-//   Free capacity is slots[used]. A reused mutex address starts from a
-//   free slot, so it can never fake re-entrancy.
-//   NOTE: do NOT add any design that frees heap memory inside a
-//   thread_local destructor. On MinGW-w64 GCC 13.2 (ucrt/posix, emutls)
-//   that corrupts the heap on the LdrShutdownThread path (verified with
-//   gdb: SIGSEGV inside RtlFreeHeap during thread-exit TLS destructors).
-// POINTER-STABILITY RED LINE: findActiveSlot() returns a pointer into the
-//   calling thread's TLS table, and lock_shared()/try_lock_shared() keep
-//   using it across the BLOCKING mtx_.lock_shared() call. Safe only
-//   because a blocked call suspends the whole thread: nothing can mutate
-//   this table while the pointer is held, and no other thread can ever
-//   touch it. Any change allowing table mutation between findActiveSlot()
-//   and the last use of the pointer (callbacks, coroutines resuming on
-//   this thread, moving state out of TLS) breaks this silently.
-// Cross-module note: the slot table lives in every module that includes
-//   this header. A mutex whose lock_shared/unlock_shared sequence crosses
-//   a DLL/EXE boundary must stay within one module's TLS domain; if that
-//   cannot be guaranteed, host the TLS state in a single exported module.
-//   Violating this is NOT merely a stranded slot: the second module's
-//   lock_shared() finds no slot and calls the backend's lock_shared() again
-//   on a thread that already owns it in shared mode, which is undefined
-//   behaviour per [thread.sharedmutex]. On SRWLOCK and on reader-preferring
-//   glibc/musl rwlocks it silently "works" (that is why it is dangerous);
-//   with a writer waiting it can deadlock the calling thread.
-//   examples/cross_module_hazard/ reproduces this with a real DLL/.so.
-// BACKEND REQUIREMENT: every lock()/try_lock()/lock_shared()/try_lock_shared()
-//   this class issues assumes the backend keeps its promise - `try_lock()`
-//   grants exclusive ownership to at most one thread, and a reader is never
-//   inside while a writer is. MinGW-w64 GCC 13.2 (libstdc++ over winpthreads)
-//   violates that: two threads can both "acquire" the write lock under a
-//   try_lock storm, and this class then throws spurious system_error from
-//   unlock() (or corrupts the accounting) through no fault of its own.
-//   RSM_BACKEND_SRWLOCK is the answer and is selected automatically on MinGW.
-//   tests/backend_contract.cpp checks the contract on the current toolchain; run
-//   it before trusting a new one. docs/platform-notes.md has the measured matrix.
-//   ONE MORE promise is load-bearing since lock() grew its try_lock fast path:
-//   the backend must refuse `try_lock()` while the calling thread already holds
-//   the same mutex shared. lock() reads that refusal as "this might be an
-//   upgrade attempt". A backend that granted it anyway would let one thread hold
-//   the mutex both ways. SRWLOCK and the pthread rwlocks refuse; a custom backend
-//   must too; tests/backend_contract.cpp check [4] covers it.
-// ESCAPE VALVE: intentionally NOT provided. A release_shared_unchecked()
-//   that skips TLS accounting would leave the owner's slot at {key,
-//   depth=1}; any later RAII unwinding on the owner would then release the
-//   underlying lock a second time - unowned release = UB / heap corruption.
-//   It may only ever be used when the owner is guaranteed to never touch
-//   the mutex again. Recovery for stranded slots is "homed unlock" - see
-//   docs/migration.md.
-// THREAD-BINDING CONSTRAINT (R1): this component is bound to OS native
-//   threads; all shared-recursion accounting lives in per-thread TLS.
-//   FORBIDDEN wherever a task may resume on a different physical thread:
-//   thread-migrating coroutines, work-stealing pools (TBB etc.), user-mode
-//   fibers with migration. SAFE: stackful coroutines/fibers that always
-//   resume on the acquiring thread; C++20 coroutines when the executor
-//   guarantees same-thread resume. Violation consequence: unlock_shared()
-//   from a foreign thread throws operation_not_permitted and strands the
-//   slot (writer starvation); an exception escaping a destructor terminates
-//   the process - it is NOT heap corruption (do not conflate with the
-//   emutls defect noted above).
 
 // Compile-time notice (R1): informational only - enabling coroutine language
 //   mode is not misuse by itself; same-thread resume is legitimate. Opt out
@@ -115,41 +70,30 @@
                 "safe. See the THREAD-BINDING CONSTRAINT above.")
 #endif
 
-// EXCEPTIONS REQUIRED: misuse (wrong-thread unlock, shared->exclusive upgrade)
-//   and slot-table exhaustion are reported with std::system_error, so this
-//   header cannot compile with exceptions disabled. clang-cl disables them by
-//   default and MSVC project templates sometimes do too; fail with one clear
-//   message instead of "cannot use 'throw' with exceptions disabled" at every
-//   call site. Enable with /EHsc (MSVC, clang-cl) or -fexceptions (GCC, Clang).
+// EXCEPTIONS REQUIRED: misuse and slot-table exhaustion are reported with
+//   std::system_error, so this header cannot compile with exceptions disabled.
+//   clang-cl disables them by default and some MSVC project templates do too;
+//   fail with one clear message instead of "cannot use 'throw' with exceptions
+//   disabled" at every call site. Pass /EHsc (MSVC, clang-cl) or -fexceptions.
 #if !defined(__cpp_exceptions) && !defined(__EXCEPTIONS) && !defined(_CPPUNWIND)
 #error "rsm::RecursiveSharedMutex requires C++ exceptions: pass /EHsc (MSVC, clang-cl) or -fexceptions"
 #endif
 
-// BACKEND DEFAULT ON MinGW: libstdc++'s std::shared_mutex is built on
-//   winpthreads, whose rwlock lets two threads hold the exclusive lock at the
-//   same time (measured: 3-171 overlapping owners per run, see
-//   docs/platform-notes.md) and is ~11x slower than a native SRWLOCK. A default
-//   that is unsound is not a default worth keeping, so on MinGW the native
-//   backend is selected automatically. Define RSM_BACKEND_STD to keep
-//   std::shared_mutex anyway (e.g. to reproduce the defect, or when linking
-//   against a toolchain whose std::shared_mutex is sound).
+// BACKEND DEFAULT ON MinGW: libstdc++'s std::shared_mutex over winpthreads is
+//   neither mutually exclusive nor fast (~11x slower than a native SRWLOCK).
+//   MinGW therefore selects the native SRWLOCK backend automatically. Define
+//   RSM_BACKEND_STD to keep std::shared_mutex anyway. See docs/contracts.md
+//   and docs/platform-notes.md section 3.
 #if defined(__MINGW32__) && !defined(RSM_BACKEND_SRWLOCK) && !defined(RSM_BACKEND_STD)
 #define RSM_BACKEND_SRWLOCK 1
 #define RSM_BACKEND_AUTO_SELECTED 1
 #endif
 
-// BACKEND SELECTION: define RSM_BACKEND_SRWLOCK to use the Win32 SRWLOCK
-//   directly instead of std::shared_mutex.
-//   - On MSVC this is a no-op in practice (std::shared_mutex already *is*
-//     SRWLOCK), so it only matters for code that wants the guarantee explicit.
-//   - On MinGW-w64 it is the default (see above): it avoids libstdc++'s
-//     winpthreads rwlock, which is ~11x slower than a native SRWLOCK and - more
-//     importantly - does not keep try_lock() mutually exclusive. With
-//     RSM_BACKEND_SRWLOCK the exclusive path drops from ~61 ns to ~4 ns per
-//     lock/unlock pair and tests/backend_contract.cpp passes.
-//   SRWLOCK is non-recursive in exclusive mode; this class never re-enters its
-//   backend (every recursion is intercepted before the backend call), so that
-//   restriction does not apply. Requires Windows Vista or later.
+// BACKEND SELECTION: RSM_BACKEND_SRWLOCK replaces std::shared_mutex with an
+//   8-byte Win32 SRWLOCK wrapper (Windows Vista or later). SRWLOCK is not
+//   recursive in exclusive mode, which is fine here: the class intercepts every
+//   recursion before touching the backend. On MSVC this changes nothing in
+//   effect (std::shared_mutex already is SRWLOCK). See docs/contracts.md.
 #if defined(RSM_BACKEND_SRWLOCK)
 #if !defined(_WIN32)
 #error "RSM_BACKEND_SRWLOCK is only supported on Windows"
@@ -236,7 +180,7 @@ namespace rsm
 		// Slots are recycled as soon as a shared lock depth drops to zero,
 		// so the working set is the number of *currently held* shared locks,
 		// not the number of mutexes ever touched. Override with
-		// RSM_SHARED_SLOT_COUNT (see the top of this header).
+		// RSM_SHARED_SLOT_COUNT (see docs/contracts.md).
 		// On exhaustion lock_shared() throws resource_unavailable_try_again,
 		// while try_lock_shared() returns false (try_* must not throw).
 		//
@@ -443,8 +387,7 @@ namespace rsm
 #ifdef RSM_ENABLE_TEST_HOOKS
 			injectSharedAcquireFailure();
 #endif
-			// Table cannot change while this thread is blocked (see
-			// POINTER-STABILITY RED LINE above).
+			// The TLS table cannot change while this thread is blocked (see docs/contracts.md).
 			mtx_.lock_shared();
 			table.slots[table.used].key = this;
 			table.slots[table.used].depth = 1;

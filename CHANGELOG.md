@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The rule checker flags a newline between two Chinese characters in the translated documents: Markdown renders it as a space. Break after punctuation, a Latin word or inline code.
 ### Changed
 
+- The long-form contract block at the top of `recursive_shared_mutex.hpp` moved to
+  `docs/contracts.md`; the header keeps a summary of the load-bearing invariants. A
+  new `scripts/check_doc_numbers.py` (run by `hygiene.yml`) checks the README
+  `GIT_TAG`s, version rows and slot-table default against their sources, the
+  documented test count against what `tests/` registers, and the S7 benchmark ratios
+  against `docs/platform-notes.md`. The validation test count now states 29 tests,
+  30 with `RSM_BUILD_STRESS=ON`, because only `ci.yml` enables that option.
 - CI: retired the weekly `expected-fail / mingw winpthreads (red = upstream fixed)`
   probe. It was written to turn red the day librime's winpthreads backend stopped
   violating the contract, and did so on 2026-12-14 (`backend_contract` reported 0
