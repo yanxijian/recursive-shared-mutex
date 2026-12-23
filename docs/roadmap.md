@@ -55,12 +55,26 @@ building one TU with `-std=c++20` shows the notice, `-std=c++17` shows none.
 
 ## R2 - Writer-starvation observability (short term, consuming project)
 
-Status: **library-side landed** (v0.3.0+): opt-in
+Status: **library side landed** (v0.3.0+); **consumer side blocked on an adopting
+consumer (none yet, as of 2026-12-24)**. The opt-in
 `recursive_shared_mutex/instrumented_write_lock.hpp` provides the RAII guard,
 the `Recorder` sink interface, and a built-in `AtomicStatsRecorder`
 (count/total/max, atomics only). Zero cost when no recorder is installed.
-The remaining R2 work lives in the consuming project: bridge the `Recorder`
-to the metrics stack and alert on p99 write-wait.
+
+Close the consumer side of R2 when the consuming project has recorded all of:
+
+- the `Recorder` bridged to its metrics stack, exporting the
+  `rsm_write_wait_seconds` and `rsm_write_hold_seconds` histograms;
+- a p99 write-wait alert configured and exercised (threshold from a baseline,
+  N consecutive minutes);
+- a baseline period observed, including peak read pressure, and the outcome
+  recorded: no starvation keeps R4 closed; starvation applies the mitigations
+  below first, then re-evaluates R4.
+
+`Recorder::observe_write_wait` / `observe_write_hold` currently receive durations
+only, with no mutex-site label. The per-site histograms listed below need a
+backward-compatible extension to the guard/Recorder API once a consumer asks for
+them; until then, process-wide histograms are the available signal.
 
 Empirical basis: MinGW bench S1/S5 writer throughput collapses to single
 digits under read pressure; glibc `pthread_rwlock` defaults to
@@ -108,7 +122,8 @@ library remains available for other consumers.
 
 ## R4 - (optional, library-side) pluggable fair backend
 
-Status: **half done.** The backend is pluggable today - `RSM_BACKEND_SRWLOCK`
+Status: **half done; blocked on R2 evidence and on an adopting consumer (none
+yet, as of 2026-12-24).** The backend is pluggable today - `RSM_BACKEND_SRWLOCK`
 (the default on MinGW) and `RSM_BACKEND_STD` select between a native SRWLOCK
 wrapper and `std::shared_mutex`, and `RecursiveSharedMutex::backend_type`
 exposes the choice. What is missing is a *writer-preferring* implementation.
@@ -135,7 +150,8 @@ the standard's trade-off and a fair backend costs readers.
 
 ## Pending
 
-- R2's remaining half lives in the consuming project: bridge the `Recorder` to the
-  metrics stack and alert on p99 write-wait.
+- R2's remaining half lives in the consuming project (metrics bridge, p99 alert,
+  recorded outcome); R2 and R4 are blocked until a consumer adopts the library
+  (none yet, as of 2026-12-24). A writer-preferring backend (R4) is considered
+  only if that observation shows starvation in production.
 - Measure on ARM64 hardware rather than CI's ARM64 runner.
-- A writer-preferring backend, if and when R2 shows starvation in production (R4).

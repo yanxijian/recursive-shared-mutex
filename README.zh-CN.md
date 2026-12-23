@@ -7,13 +7,13 @@
 [![Release](https://img.shields.io/github/v/release/yanxijian/recursive-shared-mutex?display_name=tag)](https://github.com/yanxijian/recursive-shared-mutex/releases)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://en.cppreference.com/w/cpp/17)
 
-<!-- translated-from: README.md sha256:cad3b7848065 -->
+<!-- translated-from: README.md sha256:4165b9f9a0fa -->
 
 
 C++17 单头文件的递归 `shared_mutex`。它让代码库可以从 `std::recursive_mutex` 迁移到读写锁，
 而不用先把所有嵌套调用拍平。
 
-> **过渡组件。** 本库用于把代码库逐步从 `std::recursive_mutex` 迁移出去，而不是作为 `std::shared_mutex` 的长期替代品。文档中的每一项约束（TLS 槽表、256 个槽位上限、线程亲和性、跨模块规则）都源于递归本身。条件允许时应拍平嵌套加锁，并换成普通的 `std::shared_mutex`——见 [docs/roadmap.zh-CN.md](docs/roadmap.zh-CN.md) R3。如果代码不需要递归加锁，请直接使用 `std::shared_mutex`。
+> **过渡组件。** 它用于把代码库从 `std::recursive_mutex` 逐步迁移出去，不是 `std::shared_mutex` 的长期替代品。下面列出的限制（TLS 槽位表、256 槽上限、线程亲和性、跨模块使用）都来自"加锁可重入"这一点。条件允许时请拍平嵌套调用并换成 `std::shared_mutex`（见 [docs/roadmap.zh-CN.md](docs/roadmap.zh-CN.md) R3）；如果代码不需要递归加锁，直接使用 `std::shared_mutex` 即可。
 
 ```cpp
 #include <recursive_shared_mutex/recursive_shared_mutex.hpp>
@@ -111,14 +111,14 @@ package 固化了构建时使用的值，所有消费者必须沿用该值；直
 >
 > 这与 [benchmarks/results](benchmarks/results) 是两套不同的框架（3 秒 × 5 次，加解锁之间有实际工作），
 > 所以比值不同：那套框架的 S7 形态报 2.59×（MSVC）与 1.32×（MinGW 原生后端），这里是 1.17× 与 1.52×。
-> 两者都表明纯独占路径不低于持平；具体比值取决于协议，绝对值都不能搬到别的机器上。本机 S1（读多）
-> 场景的运行间噪声可达 245%，因此请把数字当作数量级来读。
+> 两者都显示纯独占路径不低于持平；具体比值取决于协议，也不能套用到其他机器上。本机 S1（读多）
+> 场景的运行间噪声曾达到 245%，请把数字当作大致数量级来读。
 
 - **MSVC / clang 配 MSVC STL**：包装成本约每次加解锁 1.3 ns（4.6 ns vs 裸后端 3.3 ns，均为无争用），
   而且不再取决于本线程在别处持有多少把共享锁。纯独占开销在 8 线程表里为 **1.17×–1.42×**，
   3 秒 × 5 次的桌面运行里 S7 为 2.59×；读密集负载总吞吐约提升 **6×–11×**。
 - **MinGW-GCC 配 `RSM_BACKEND_STD`**（本库以前默认选它）：0.07×–0.2×，即独占路径回退 5×–15×。
-  原因在工具链而不在设计：libstdc++ 走 winpthreads 的 `std::shared_mutex` 后端下限约是其它工具链
+  这是工具链的问题：libstdc++ 走 winpthreads 的 `std::shared_mutex` 后端下限约是其它工具链
   SRWLOCK 后端的 11 倍（37.4 vs 3.3 ns，无争用）；叠加上包装层的 TLS 工作，独占加解锁是 61.5 vs
   24.2 ns，每次 `thread_local` 访问都走 emutls，而且该后端的 `try_lock()` 连互斥都不保证。MinGW
   现在默认原生后端，原因就在这里。
@@ -133,7 +133,7 @@ g++ ...                            # 什么都不用加：MinGW 自动拿到原�
 g++ -DRSM_BACKEND_STD ...          # 退回 std::shared_mutex（在那里不可靠）
 ```
 
-在 MinGW-w64 上，头文件会自行选择 `RSM_BACKEND_SRWLOCK`，因为另一个选择不只是慢，而是错的。
+在 MinGW-w64 上，头文件默认选择 `RSM_BACKEND_SRWLOCK`，因为另一个选择既慢，`try_lock()` 又不保证互斥。
 该开关把 `std::shared_mutex` 换成 8 字节的 SRWLOCK 包装（`rsm::detail::SrwLockBackend`，通过
 `RecursiveSharedMutex::backend_type` 暴露）。它在 MSVC 上不改变行为，因为 MSVC 的
 `std::shared_mutex` 本来就是 SRWLOCK；它要求 Windows Vista 或更高版本，对其它平台没有影响。
@@ -204,9 +204,9 @@ ctest --test-dir build --output-on-failure
 > 也会来自 `std::unique_lock` / `std::shared_lock` 的析构函数，而它们是 `noexcept` 的。一对不匹配的
 > 加解锁会调用 `std::terminate`。这是快速失败，无法捕获；详见头文件注释。
 
-本组件的正确性上限取决于它下面的 `std::shared_mutex`。
-[tests/backend_contract.cpp](tests/backend_contract.cpp) 会在当前工具链上验证这个契约；
-信任一个新编译器或标准库之前先跑它。
+本组件是否正确，取决于后端的互斥保证。
+[tests/backend_contract.cpp](tests/backend_contract.cpp) 会在当前工具链上检查这些契约；
+换用新编译器或标准库之前先跑一遍。
 
 迁移指南与测试矩阵见 [docs/migration.zh-CN.md](docs/migration.zh-CN.md)。
 
@@ -252,11 +252,11 @@ rsm::metrics::set_recorder(&stats);
   `RSM_BACKEND_STD` 需要显式开启。换任何新工具链都要跑
   [tests/backend_contract.cpp](tests/backend_contract.cpp)；细节见
   [docs/platform-notes.zh-CN.md](docs/platform-notes.zh-CN.md)。
-- **字面上不满足 `Cpp17Lockable`。** 误用时 `unlock()` / `unlock_shared()` 会抛
+- **并非完全符合 `Cpp17Lockable`。** 误用时 `unlock()` / `unlock_shared()` 会抛
   `std::system_error`，而命名要求写的是 *Throws: Nothing*
   （`[thread.mutex.requirements.mutex]`）。通用算法只会释放自己取得的锁，所以 `std::lock`、
   `std::scoped_lock` 与两个 RAII 包装都正常；配对错误一旦发生在析构里，进程会被终止。
-- **MinGW 会把 `<windows.h>` 拉进来。** 默认原身后端需要它，代价是真实的编译时间：在产生这些数字的
+- **MinGW 会把 `<windows.h>` 拉进来。** 默认原身后端需要它，这会增加编译时间：在产生这些数字的
   机器上，同一个编译单元 655 ms vs 207 ms（3.2×）。`RSM_BACKEND_STD` 能避开这个包含，但在该工具链
   上不健全，所以没有好的办法绕开。
 
