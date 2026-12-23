@@ -11,6 +11,14 @@ A C++17 header-only recursive `shared_mutex`. It lets a codebase move from
 `std::recursive_mutex` to reader/writer locking without first flattening every
 nested call.
 
+> **Transition component.** This library exists to move a codebase off
+> `std::recursive_mutex` one call site at a time; it is not a long-term
+> replacement for `std::shared_mutex`. Every documented constraint (the TLS
+> slot table, the 256-slot cap, thread affinity, the cross-module rule) follows
+> from recursion itself. When you can, flatten nested locking and switch to a
+> plain `std::shared_mutex` - see [docs/roadmap.md](docs/roadmap.md) R3. Code that
+> does not need recursive locking should use `std::shared_mutex` directly.
+
 ```cpp
 #include <recursive_shared_mutex/recursive_shared_mutex.hpp>
 #include <mutex>

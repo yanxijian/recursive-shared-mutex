@@ -1,14 +1,20 @@
-include(FetchContent)
+# Prefer an installed Catch2 (v3, config package) so the test suite can be
+# configured offline; fall back to FetchContent when it is not available.
+find_package(Catch2 3 QUIET CONFIG)
 
-FetchContent_Declare(
-	Catch2
-	GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-	GIT_TAG v3.5.4
-)
+if(NOT TARGET Catch2::Catch2WithMain)
+	include(FetchContent)
 
-FetchContent_MakeAvailable(Catch2)
+	FetchContent_Declare(
+		Catch2
+		GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+		GIT_TAG v3.5.4
+	)
 
-list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+	FetchContent_MakeAvailable(Catch2)
+
+	list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+endif()
 
 add_executable(rsm_tests
 	test_recursive_shared_mutex.cpp

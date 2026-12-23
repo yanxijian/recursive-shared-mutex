@@ -22,6 +22,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented test count against what `tests/` registers, and the S7 benchmark ratios
   against `docs/platform-notes.md`. The validation test count now states 29 tests,
   30 with `RSM_BUILD_STRESS=ON`, because only `ci.yml` enables that option.
+- All four READMEs now state the transition-only positioning up front: the
+  component moves a codebase off `std::recursive_mutex` one call site at a time
+  and is not a long-term replacement for `std::shared_mutex`; flatten nesting and
+  switch when you can (roadmap R3). Translations and their `translated-from`
+  hashes are refreshed.
+- `tests/CMakeLists.txt` prefers an installed Catch2 3 package (`find_package`)
+  and falls back to FetchContent only when it is absent, so the test suite can be
+  configured offline.
+- `instrumented_write_lock`'s destructor asserts in debug builds when `unlock()`
+  throws instead of silently swallowing the exception; release builds keep the
+  destructor noexcept and the leak as damage control.
+- CI: macOS builds are release gates only. `ci.yml` runs `macos-latest` as a
+  separate job and `platform-matrix.yml` runs `contract-macos` and `build-macos`
+  only when `github.ref` is a `v*` tag (both workflows now list `tags: ["v*"]`
+  under `push`); branch pushes, pull requests and the weekly schedule stay on
+  the fast Linux/Windows cells.
 - CI: retired the weekly `expected-fail / mingw winpthreads (red = upstream fixed)`
   probe. It was written to turn red the day librime's winpthreads backend stopped
   violating the contract, and did so on 2026-12-14 (`backend_contract` reported 0

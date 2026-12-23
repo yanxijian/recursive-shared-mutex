@@ -23,8 +23,10 @@ name: platform-matrix
 on:
   push:
     branches: [main, master]
+    tags: ["v*"]
     # Same rule as ci.yml: start a matrix only when the thing under test changed.
     # A reverse ignore list let a change to scripts/*.py start fourteen runners.
+    # Path filters do not apply to tag pushes, so a release tag runs everything.
     paths: &toolchain_inputs
       - "include/**"
       - "tests/**"
@@ -143,18 +145,34 @@ jobs:
         include:
           - { name: ubuntu-gcc,   os: ubuntu-latest, cxx: g++ }
           - { name: ubuntu-clang, os: ubuntu-latest, cxx: clang++ }
-          - { name: macos-arm64,  os: macos-latest,  cxx: clang++ } # Apple Silicon (arm64)
-          # Intel macOS was dropped: the `macos-13` label stopped provisioning
-          # (its jobs sat queued for 10+ min while every other cell finished) and
-          # the replacement, `macos-15-intel`, is preview-only. Add it back as an
-          # optional cell if Intel coverage matters - libc++ itself is covered by
-          # arm64 here and by the clang-libcxx cell on Linux.
+          # Apple libc++ (arm64) has its own tag-only jobs below; Intel macOS was
+          # dropped: the `macos-13` label stopped provisioning (its jobs sat queued
+          # for 10+ min while every other cell finished) and the replacement,
+          # `macos-15-intel`, is preview-only. Add it back as an optional cell if
+          # Intel coverage matters - libc++ itself is covered by arm64 here and by
+          # the clang-libcxx cell on Linux.
     steps:
       - uses: actions/checkout@v7
       - name: Compile + run contract tests
         run: |
           ${{ matrix.cxx }} -O2 -std=c++17 -pthread -Iinclude tests/backend_contract.cpp -o backend_contract
           ${{ matrix.cxx }} -O2 -std=c++17 -pthread -Iinclude tests/mutual_exclusion.cpp   -o mutual_exclusion
+          ./backend_contract --rounds 15 --iters 3000
+          ./mutual_exclusion --iters 20000
+
+  contract-macos:
+    # Release-tag-only (v*): the hosted macOS runner is the slowest and the most
+    # prone to cancellations, so it is a release gate rather than a daily cell.
+    if: startsWith(github.ref, 'refs/tags/v')
+    name: contract / macos-arm64
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compile + run contract tests
+        run: |
+          clang++ -O2 -std=c++17 -pthread -Iinclude tests/backend_contract.cpp -o backend_contract
+          clang++ -O2 -std=c++17 -pthread -Iinclude tests/mutual_exclusion.cpp   -o mutual_exclusion
           ./backend_contract --rounds 15 --iters 3000
           ./mutual_exclusion --iters 20000
 
@@ -298,7 +316,8 @@ jobs:
           ctest --test-dir build --output-on-failure --timeout 180
 
   build-macos:
-    if: github.event_name != 'pull_request'  # full-matrix cell: main/weekly only
+    # Release-tag-only (v*): see the comment on contract-macos above.
+    if: startsWith(github.ref, 'refs/tags/v')
     name: suite / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
