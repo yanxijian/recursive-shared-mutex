@@ -1,16 +1,22 @@
 # The consumer-shaped build: the default CMake generator and the default compiler
-# of each OS, nothing pinned. platform-matrix.yml covers the same three OS with
+# of each OS, nothing pinned. platform-matrix.yml covers the same OSes with
 # pinned toolchains and Ninja; both running on `main` is deliberate, not a
 # duplicate - see "CI is tiered" in AGENTS.md before removing either.
+#
+# Linux and Windows run on every build input. macOS is a release gate only:
+# its hosted runner is the slowest and the most prone to image cancellations,
+# so `macos-latest` runs only for `v*` tag pushes.
 name: CI
 
 on:
   push:
     branches: [main, master]
+    tags: ["v*"]
     # Positive filters: a build starts only when something it builds changed. A
-    # documentation or script change cannot break the build, so it does not start
-    # three operating systems. Keep the rules checks out of here - they belong to
-    # hygiene.yml, which has to run on documentation changes.
+    # documentation or script change cannot break the build, so it starts no OS
+    # runner. Keep the rules checks out of here - they belong to hygiene.yml,
+    # which has to run on documentation changes. Path filters do not apply to
+    # tag pushes, so a release tag always runs the build.
     paths: &build_inputs
       - "include/**"
       - "tests/**"
@@ -37,8 +43,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
 
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DRSM_BUILD_TESTS=ON
+          -DRSM_BUILD_EXAMPLES=ON
+          -DRSM_BUILD_STRESS=ON
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 120
+
+  build-macos:
+    # Release-tag-only: see the comment at the top of this file.
+    if: startsWith(github.ref, 'refs/tags/v')
+    name: macos-latest
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7

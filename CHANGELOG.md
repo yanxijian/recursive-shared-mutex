@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `instrumented_write_lock`'s destructor asserts in debug builds when `unlock()`
   throws instead of silently swallowing the exception; release builds keep the
   destructor noexcept and the leak as damage control.
+- CI: macOS builds are release gates only. `ci.yml` runs `macos-latest` as a
+  separate job and `platform-matrix.yml` runs `contract-macos` and `build-macos`
+  only when `github.ref` is a `v*` tag (both workflows now list `tags: ["v*"]`
+  under `push`); branch pushes, pull requests and the weekly schedule stay on
+  the fast Linux/Windows cells.
 - CI: retired the weekly `expected-fail / mingw winpthreads (red = upstream fixed)`
   probe. It was written to turn red the day librime's winpthreads backend stopped
   violating the contract, and did so on 2026-12-14 (`backend_contract` reported 0

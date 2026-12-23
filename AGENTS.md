@@ -264,7 +264,10 @@ in the message (a commit).
   filter and always runs - it is the only place the rules are checked, and rules
   are exactly what a documentation change can break. The benchmark gate waits for
   `include/**`. A pull request additionally runs a subset of the matrix; the
-  exhaustive set runs on `main` and weekly. `soak.yml` runs nightly and on
+  exhaustive set runs on `main` and weekly. macOS cells are release gates only:
+  `ci.yml`'s `macos-latest` and `platform-matrix.yml`'s `contract-macos` and
+  `build-macos` run only on `v*` tag pushes, while branch pushes, pull requests
+  and the weekly schedule stay on the fast Linux/Windows cells. `soak.yml` runs nightly and on
   demand - the mutual-exclusion driver for a minute, plain and under TSan, plus
   the model checker over four seeds, and a manual `soak-batch.yml` shards
   multi-hour runs into `verification/soak-history.md` - because three seconds is
