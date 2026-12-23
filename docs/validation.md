@@ -41,7 +41,7 @@ choice, not a resource count.
 
 **Tier 1 - every release** (the 0.4.x baseline already met it):
 
-- `ctest` green on every CI cell (30 tests at v0.4.1).
+- `ctest` green on every CI cell (29 tests at v0.4.1, 30 with `RSM_BUILD_STRESS=ON`).
 - Nightly soak green for the release week, seeds derived from the run id.
 - One recorded batch of at least 8 job-hours with zero violations.
 
