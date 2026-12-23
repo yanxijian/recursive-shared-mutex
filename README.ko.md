@@ -7,11 +7,11 @@
 [![Release](https://img.shields.io/github/v/release/yanxijian/recursive-shared-mutex?display_name=tag)](https://github.com/yanxijian/recursive-shared-mutex/releases)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://en.cppreference.com/w/cpp/17)
 
-<!-- translated-from: README.md sha256:cad3b7848065 -->
+<!-- translated-from: README.md sha256:4165b9f9a0fa -->
 
 C++17 헤더 온리 재진입 가능 `shared_mutex`입니다. 중첩된 호출을 모두 펼치지 않고도 코드베이스를 `std::recursive_mutex`에서 읽기/쓰기 잠금으로 옮길 수 있습니다.
 
-> **전환용 컴포넌트.** 이 라이브러리는 코드베이스를 `std::recursive_mutex`에서 한 단계씩 옮기기 위한 것이며 `std::shared_mutex`의 장기적인 대체재가 아닙니다. 문서화된 모든 제약(TLS 슬롯 표, 256슬롯 상한, 스레드 친화성, 모듈 경계 규칙)은 재귀 가능성 자체에서 비롯됩니다. 여유가 될 때 중첩 잠금을 평탄화하고 일반 `std::shared_mutex`로 전환하세요 — [docs/roadmap.md](docs/roadmap.md)의 R3를 참고하세요. 재귀 잠금이 필요 없다면 `std::shared_mutex`를 바로 쓰세요.
+> **전환용 컴포넌트.** 코드베이스를 `std::recursive_mutex`에서 옮기는 동안에만 쓰는 것이며 `std::shared_mutex`의 장기적인 대체재가 아닙니다. 아래의 제약(TLS 슬롯 표, 256슬롯 상한, 스레드 친화성, 모듈 경계 사용)은 모두 잠금을 재진입 가능하게 유지한 데서 나옵니다. 중첩 호출을 평탄화할 수 있게 되면 `std::shared_mutex`로 전환하세요([docs/roadmap.md](docs/roadmap.md) R3 참고). 재귀 잠금이 필요 없는 코드라면 `std::shared_mutex`를 바로 쓰면 됩니다.
 
 ```cpp
 #include <recursive_shared_mutex/recursive_shared_mutex.hpp>
@@ -97,10 +97,10 @@ std::vector<rsm::CacheAlignedRecursiveSharedMutex> shards(8);
 
 > **측정 규약:** 스레드 8개, `try_lock` + `yield` 스핀, 중첩 깊이 3, 32코어 Windows 한 대에서 1초짜리 회차를 5번 교차 측정한 중앙값. 원시 ops/s와 같은 표는 [docs/platform-notes.md](docs/platform-notes.md) §2와 §6에 있습니다.
 >
-> [benchmarks/results](benchmarks/results)(3초 × 5회, 잠금 연산 사이에 실제 작업)와는 다른 측정 도구라 비율이 다릅니다. 그쪽은 S7 형태에서 2.59×(MSVC), 1.32×(MinGW, 네이티브)를 보고하고, 여기서는 1.17×와 1.52×입니다. 둘 다 배타 경로가 동등 이상임을 보여 주지만 정확한 비율은 측정 규약에 달려 있고 다른 머신으로 옮겨지지 않습니다. 이 호스트의 회차 간 변동은 읽기 위주 시나리오(S1)에서 245 %에 이르므로 수치는 자릿수 수준으로 보세요.
+> [benchmarks/results](benchmarks/results)(3초 × 5회, 잠금 연산 사이에 실제 작업)와는 다른 측정 도구라 비율이 다릅니다. 그쪽은 S7 형태에서 2.59×(MSVC), 1.32×(MinGW, 네이티브)를 보고하고, 여기서는 1.17×와 1.52×입니다. 둘 다 배타 경로가 동등 이상임을 보여 주지만 비율은 측정 규약에 따라 달라지고 다른 머신으로 옮겨지지 않습니다. 이 호스트의 회차 간 변동은 읽기 위주 시나리오(S1)에서 245 %에 달했으므로 수치는 대략적인 자릿수로만 보세요.
 
 - **MSVC / clang + MSVC STL:** 래퍼 비용은 잠금 한 쌍당 약 1.3 ns입니다(원시 백엔드 3.3 ns, 래퍼 경유 4.6 ns. 둘 다 경합 없음). 비용은 그 스레드가 다른 곳에서 공유 잠금을 몇 개나 들고 있는지에 더 이상 좌우되지 않습니다. 배타 전용 오버헤드는 8스레드 표에서 **1.17×–1.42×**(3초 × 5회 데스크톱 측정에서는 2.59×)이고, 읽기 위주 부하에서는 총 처리량이 대략 **6×–11×** 좋아집니다.
-- **MinGW-GCC에서 `RSM_BACKEND_STD`**(예전 기본값): 0.07×–0.2×, 배타 경로에서 5×–15× 후퇴입니다. 원인은 설계가 아니라 툴체인입니다. winpthreads 위의 libstdc++ `std::shared_mutex`는 다른 툴체인의 SRWLOCK 계열 백엔드보다 약 11배 높은 바닥을 가집니다(경합 없음에서 37.4 대 3.3 ns). 래퍼의 TLS 작업까지 더하면 배타 한 쌍이 61.5 대 24.2 ns가 되고, 모든 `thread_local` 접근이 emutls를 거치며, 그 백엔드의 `try_lock()`은 상호 배타가 아닙니다. 그래서 MinGW에서는 네이티브 백엔드가 기본입니다.
+- **MinGW-GCC에서 `RSM_BACKEND_STD`**(예전 기본값): 0.07×–0.2×, 배타 경로에서 5×–15× 후퇴입니다. 원인은 툴체인에 있습니다. winpthreads 위의 libstdc++ `std::shared_mutex`는 다른 툴체인의 SRWLOCK 계열 백엔드보다 약 11배 높은 바닥을 가집니다(경합 없음에서 37.4 대 3.3 ns). 래퍼의 TLS 작업까지 더하면 배타 한 쌍이 61.5 대 24.2 ns가 되고, 모든 `thread_local` 접근이 emutls를 거치며, 그 백엔드의 `try_lock()`은 상호 배타가 아닙니다. 그래서 MinGW에서는 네이티브 백엔드가 기본입니다.
 - **MinGW-GCC에서 네이티브 백엔드(기본):** 배타 잠금/해제 한 쌍이 62.7 → 24.2 ns(2.6×), 공유 한 쌍이 64.4 → 25.8 ns(2.5×), 배타 전용 비율이 0.067×에서 **1.52×**로 올라 `std::recursive_mutex`보다 빨라집니다. 백엔드 계약 테스트도 다시 통과합니다.
 
 ### MinGW-w64: 네이티브 백엔드가 기본
@@ -110,7 +110,7 @@ g++ ...                            # 추가할 것 없음: MinGW는 네이티브
 g++ -DRSM_BACKEND_STD ...          # std::shared_mutex로 되돌리기(거기서는 건전하지 않음)
 ```
 
-MinGW-w64에서 헤더는 스스로 `RSM_BACKEND_SRWLOCK`을 고릅니다. 대안이 느릴 뿐 아니라 틀렸기 때문입니다. 이 전환은 `std::shared_mutex`를 8바이트 SRWLOCK 래퍼(`rsm::detail::SrwLockBackend`, `RecursiveSharedMutex::backend_type`으로 노출)로 바꿉니다. MSVC에서는 아무것도 바뀌지 않습니다(거기서 `std::shared_mutex`가 이미 SRWLOCK). Windows Vista 이상이 필요하고 다른 플랫폼에는 영향이 없습니다. SRWLOCK은 배타 모드에서 재진입이 불가능하지만 여기서는 문제가 없습니다. 클래스가 백엔드에 닿기 전에 모든 재귀를 가로채기 때문입니다.
+MinGW-w64에서 헤더는 기본으로 `RSM_BACKEND_SRWLOCK`을 고릅니다. 대안이 느리고 `try_lock()`도 상호 배타가 아니기 때문입니다. 이 전환은 `std::shared_mutex`를 8바이트 SRWLOCK 래퍼(`rsm::detail::SrwLockBackend`, `RecursiveSharedMutex::backend_type`으로 노출)로 바꿉니다. MSVC에서는 아무것도 바뀌지 않습니다(거기서 `std::shared_mutex`가 이미 SRWLOCK). Windows Vista 이상이 필요하고 다른 플랫폼에는 영향이 없습니다. SRWLOCK은 배타 모드에서 재진입이 불가능하지만 여기서는 문제가 없습니다. 클래스가 백엔드에 닿기 전에 모든 재귀를 가로채기 때문입니다.
 
 재현은 [benchmarks/run_bench.ps1](benchmarks/run_bench.ps1)(`-Repeats`회의 중앙값 보고). 변동 폭이 왜 중요한지는 [benchmarks/README.md](benchmarks/README.md)를 보세요.
 
@@ -171,7 +171,7 @@ ctest --test-dir build --output-on-failure
 
 > **오용은 프로세스를 종료시킵니다. 호출자에게 예외를 던지지 않습니다.** 위의 `unlock` 경우들은 `std::system_error`를 던지지만, 그 호출은 `std::unique_lock` / `std::shared_lock` 소멸자에서도 옵니다. 소멸자는 `noexcept`이므로 짝이 맞지 않으면 `std::terminate`를 부릅니다. 페일패스트이며 잡을 수 없습니다. 헤더 주석을 보세요.
 
-이 컴포넌트의 정확성은 밑에 있는 `std::shared_mutex`의 정확성을 넘지 못합니다. [tests/backend_contract.cpp](tests/backend_contract.cpp)가 현재 툴체인에서 그 계약을 검증합니다. 새 컴파일러나 표준 라이브러리를 믿기 전에 실행하세요.
+이 컴포넌트의 정확성은 백엔드의 상호 배타 보장에 달려 있습니다. [tests/backend_contract.cpp](tests/backend_contract.cpp)가 현재 툴체인에서 그 계약을 확인합니다. 새 컴파일러나 표준 라이브러리를 쓰기 전에 실행하세요.
 
 마이그레이션 안내와 테스트 조합은 [docs/migration.md](docs/migration.md)를 보세요.
 
@@ -205,8 +205,8 @@ rsm::metrics::set_recorder(&stats);
 - 밑의 `std::shared_mutex`는 쓰기를 우선하지 않으므로 읽기가 계속되면 쓰기가 굶을 수 있습니다(벤치마크 S1/S5 참조).
 - `std::condition_variable_any`는 재귀 깊이가 1을 넘으면 안전하지 않습니다. `wait()`는 한 단계만 풀기 때문에 뮤텍스는 잡힌 채로 남고 대기자는 영원히 깨어나지 않습니다.
 - 백엔드는 상호 배타를 지켜야 합니다. MinGW-w64 GCC 13.2(libstdc++/winpthreads)는 지키지 않습니다. `try_lock()`이 소유자 둘을 인정해 버려 `unlock()`에서 엉뚱한 `operation_not_permitted`가 나옵니다. MinGW에서 네이티브 백엔드를 기본으로 하고 `RSM_BACKEND_STD`를 선택 사항으로 둔 이유입니다. 새 툴체인에서는 반드시 [tests/backend_contract.cpp](tests/backend_contract.cpp)를 실행하세요. 자세한 내용은 [docs/platform-notes.md](docs/platform-notes.md).
-- **문자 그대로의 `Cpp17Lockable`은 아닙니다.** `unlock()`과 `unlock_shared()`는 오용 시 `std::system_error`를 던지지만, 이름 있는 요구 사항은 *Throws: Nothing*(`[thread.mutex.requirements.mutex]`)입니다. 일반 알고리즘은 자기가 획득한 것만 풀기 때문에 `std::lock`, `std::scoped_lock`, 두 RAII 래퍼는 동작합니다. 소멸자에서 도달한 짝이 맞지 않는 조합은 위에서 말한 대로 `std::terminate`를 부릅니다.
-- **MinGW는 `<windows.h>`를 끌어옵니다.** 기본 네이티브 백엔드가 이것을 포함하며 컴파일 시간이 실제로 늘어납니다. 이 수치가 나온 머신에서 번역 단위 하나당 655 ms 대 207 ms(3.2×). `RSM_BACKEND_STD`는 포함을 피하지만 그 툴체인에서 건전하지 않아 깔끔하게 뺄 방법이 없습니다.
+- **`Cpp17Lockable`을 완전히 만족하지는 않습니다.** `unlock()`과 `unlock_shared()`는 오용 시 `std::system_error`를 던지지만, 이름 있는 요구 사항은 *Throws: Nothing*(`[thread.mutex.requirements.mutex]`)입니다. 일반 알고리즘은 자기가 획득한 것만 풀기 때문에 `std::lock`, `std::scoped_lock`, 두 RAII 래퍼는 동작합니다. 소멸자에서 도달한 짝이 맞지 않는 조합은 위에서 말한 대로 `std::terminate`를 부릅니다.
+- **MinGW는 `<windows.h>`를 끌어옵니다.** 기본 네이티브 백엔드가 이것을 포함하며 컴파일 시간이 늘어납니다. 이 수치가 나온 머신에서 번역 단위 하나당 655 ms 대 207 ms(3.2×). `RSM_BACKEND_STD`는 포함을 피하지만 그 툴체인에서 건전하지 않아 깔끔하게 뺄 방법이 없습니다.
 
 ## 저장소 구조
 

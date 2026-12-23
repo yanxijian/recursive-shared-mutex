@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `instrumented_write_lock`'s destructor asserts in debug builds when `unlock()`
   throws instead of silently swallowing the exception; release builds keep the
   destructor noexcept and the leak as damage control.
+- `docs/roadmap.md` records that R2's consumer half and R4 are blocked on an
+  adopting consumer (none yet, as of 2026-12-24), with R2's consumer-side
+  checklist and the R4 trigger written down. The four READMEs received a wording
+  pass to remove overblown phrasing; translations and hashes are refreshed.
 - CI: macOS builds are release gates only. `ci.yml` runs `macos-latest` as a
   separate job and `platform-matrix.yml` runs `contract-macos` and `build-macos`
   only when `github.ref` is a `v*` tag (both workflows now list `tags: ["v*"]`

@@ -2,7 +2,7 @@
 
 [English](roadmap.md) · **简体中文**
 
-<!-- translated-from: docs/roadmap.md sha256:91a05bd96c4e -->
+<!-- translated-from: docs/roadmap.md sha256:9c7537a3865b -->
 
 RecursiveSharedMutex 是一个**过渡组件**：它的作用是把代码库从 `std::recursive_mutex` 带到读写锁，
 直到代码库可以去递归化。本路线图覆盖剩余的生命周期。
@@ -44,9 +44,18 @@ RecursiveSharedMutex 是一个**过渡组件**：它的作用是把代码库从 
 
 ## R2 - 写者饥饿可观测性（短期，消费方项目）
 
-状态：**库侧已落地**（v0.3.0+）：可选的 `recursive_shared_mutex/instrumented_write_lock.hpp` 提供 RAII 守卫、
-`Recorder` 汇接口，以及内置的 `AtomicStatsRecorder`（仅 count/total/max，纯原子操作）。未安装 recorder 时零成本。
-R2 剩余的部分在消费方项目：把 `Recorder` 接到指标栈，并对 p99 写等待告警。
+状态：**库侧已落地**（v0.3.0+）；**消费侧阻塞在缺少接入方（截至 2026-12-24 尚无接入方）**。可选的
+`recursive_shared_mutex/instrumented_write_lock.hpp` 提供 RAII 守卫、`Recorder` 汇接口，以及内置的
+`AtomicStatsRecorder`（仅 count/total/max，纯原子操作）。未安装 recorder 时零成本。
+
+消费项目中记录好以下各项后，R2 消费侧即可关闭：
+
+- 把 `Recorder` 接到指标栈，导出 `rsm_write_wait_seconds` 与 `rsm_write_hold_seconds` 直方图；
+- 配置并演练 p99 写等待告警（阈值来自基线，持续 N 分钟）；
+- 观测一段时间包含峰值读压力的基线，并记录结论：未观察到饥饿则 R4 保持不开启；观察到饥饿则先采取下面的缓解手段，再重新评估 R4。
+
+`Recorder::observe_write_wait` / `observe_write_hold` 目前只收到时长，没有 mutex 站点标识。
+下面的"按站点分"直方图需要消费方提出需求后，对守卫/`Recorder` API 做向后兼容扩展；在此之前只能使用进程级直方图。
 
 经验依据：MinGW 跑分 S1/S5 的写吞吐在读压力下会塌到个位数；glibc 的 `pthread_rwlock` 默认是
 `PTHREAD_RWLOCK_PREFER_READER_NP`，所以 Linux 生产环境同样暴露。
@@ -81,9 +90,9 @@ R2 剩余的部分在消费方项目：把 `Recorder` 接到指标栈，并对 p
 
 ## R4 - （可选，库侧）可插拔的公平后端
 
-状态：**完成一半**。后端今天已经可插拔——`RSM_BACKEND_SRWLOCK`（MinGW 上的默认）与 `RSM_BACKEND_STD`
-在原生 SRWLOCK 包装和 `std::shared_mutex` 之间选择，`RecursiveSharedMutex::backend_type` 暴露了选择结果。
-缺的是**写者优先**的实现。
+状态：**完成一半；阻塞在等待 R2 证据和接入方（截至 2026-12-24 尚无接入方）**。后端今天已经可插拔——`RSM_BACKEND_SRWLOCK`
+（MinGW 上的默认）与 `RSM_BACKEND_STD` 在原生 SRWLOCK 包装和 `std::shared_mutex` 之间选择，
+`RecursiveSharedMutex::backend_type` 暴露了选择结果。缺的是**写者优先**的实现。
 
 只有在 R2 于生产环境证明确实饥饿时才做：实现那个公平 rwlock，暴露同样的 `SharedMutex` 接口。
 不要凭猜测提前实现——不公平是标准权衡，而公平后端会让读者付出代价。
@@ -103,6 +112,5 @@ R2 剩余的部分在消费方项目：把 `Recorder` 接到指标栈，并对 p
 
 ## 待办
 
-- R2 剩下的那一半在消费方项目：把 `Recorder` 接到指标栈，并对 p99 写等待告警。
+- R2 剩下的那一半在消费方项目（指标桥接、p99 告警、记录结论）；在出现接入方之前，R2 和 R4 都处于阻塞状态（截至 2026-12-24 尚无接入方）。只有在观测显示生产环境存在写者饥饿时才考虑写者优先后端（R4）。
 - 在真正的 ARM64 硬件上测量，而不是 CI 的 ARM64 runner。
-- 若 R2 在生产中显示出饥饿，则做写者优先后端（R4）。

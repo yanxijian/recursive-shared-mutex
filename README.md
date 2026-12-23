@@ -11,13 +11,13 @@ A C++17 header-only recursive `shared_mutex`. It lets a codebase move from
 `std::recursive_mutex` to reader/writer locking without first flattening every
 nested call.
 
-> **Transition component.** This library exists to move a codebase off
-> `std::recursive_mutex` one call site at a time; it is not a long-term
-> replacement for `std::shared_mutex`. Every documented constraint (the TLS
-> slot table, the 256-slot cap, thread affinity, the cross-module rule) follows
-> from recursion itself. When you can, flatten nested locking and switch to a
-> plain `std::shared_mutex` - see [docs/roadmap.md](docs/roadmap.md) R3. Code that
-> does not need recursive locking should use `std::shared_mutex` directly.
+> **Transition component.** Use this while moving a codebase off
+> `std::recursive_mutex`; it is not a long-term replacement for
+> `std::shared_mutex`. The restrictions below (the TLS slot table, the 256-slot
+> cap, thread affinity, cross-module use) all come from keeping locking
+> recursive. Flatten nested calls and switch to `std::shared_mutex` when you can
+> - see [docs/roadmap.md](docs/roadmap.md) R3 - or use `std::shared_mutex`
+> directly if the code does not need recursion.
 
 ```cpp
 #include <recursive_shared_mutex/recursive_shared_mutex.hpp>
@@ -127,10 +127,10 @@ See [benchmarks/README.md](benchmarks/README.md) for the harness and
 > This is a different harness from [benchmarks/results](benchmarks/results)
 > (3 s × 5 runs, real work between lock operations), so the ratios differ:
 > that harness reports 2.59× (MSVC) and 1.32× (MinGW, native backend) for its S7
-> shape, against 1.17× and 1.52× here. Both put the exclusive path at or above
-> parity; the exact ratio is protocol-dependent, and neither transfers to another
-> machine. Run-to-run noise on this host reaches 245 % on the read-heavy scenario
-> (S1), so treat the numbers as order-of-magnitude.
+> shape, against 1.17× and 1.52× here. Both show the exclusive path at or above
+> parity; the ratio depends on the protocol and does not transfer to another
+> machine. Run-to-run noise on this host reached 245 % in the read-heavy scenario
+> (S1), so treat the numbers as rough orders of magnitude.
 
 - **MSVC / clang with the MSVC STL:** the wrapper costs about 1.3 ns per lock
   pair (4.6 ns vs 3.3 ns for the raw backend, both uncontended). The cost no
@@ -139,8 +139,8 @@ See [benchmarks/README.md](benchmarks/README.md) for the harness and
   3 s × 5 desktop run), and read-heavy workloads gain roughly **6×–11×** total
   throughput.
 - **MinGW-GCC with `RSM_BACKEND_STD`** (what the library used to pick by
-  default): 0.07×–0.2×, a 5×–15× regression on the exclusive path. The cause is
-  the toolchain, not the design. libstdc++'s `std::shared_mutex` over winpthreads
+  default): 0.07×–0.2×, a 5×–15× regression on the exclusive path. The toolchain
+  is the cause: libstdc++'s `std::shared_mutex` over winpthreads
   has a backend floor about 11× higher than the SRWLOCK-based backends on the
   other toolchains (37.4 vs 3.3 ns uncontended); with the wrapper's TLS work the
   exclusive pair is 61.5 vs 24.2 ns, every `thread_local` access goes through
@@ -158,8 +158,9 @@ g++ ...                            # nothing to add: MinGW gets the native backe
 g++ -DRSM_BACKEND_STD ...          # opt back into std::shared_mutex (unsound there)
 ```
 
-On MinGW-w64 the header selects `RSM_BACKEND_SRWLOCK` on its own, because the
-alternative is not just slow but wrong. The switch replaces `std::shared_mutex`
+On MinGW-w64 the header selects `RSM_BACKEND_SRWLOCK` by default because the
+alternative is slow and its `try_lock()` is not mutually exclusive. The switch
+replaces `std::shared_mutex`
 with an 8-byte SRWLOCK wrapper (`rsm::detail::SrwLockBackend`, exposed as
 `RecursiveSharedMutex::backend_type`). On MSVC it changes nothing, because
 `std::shared_mutex` there already is SRWLOCK. It requires Windows Vista or later
@@ -237,9 +238,9 @@ in `[0, used)`, recycled on unlock and never freed at thread exit.
 > `std::shared_lock` destructors, which are `noexcept`. A mismatched pair calls
 > `std::terminate`. This is fail-fast and not catchable; see the header comment.
 
-This component is only as correct as the `std::shared_mutex` underneath it.
-[tests/backend_contract.cpp](tests/backend_contract.cpp) verifies that contract on
-the current toolchain; run it before trusting a new compiler or standard library.
+Correctness depends on the backend's mutual-exclusion guarantees.
+[tests/backend_contract.cpp](tests/backend_contract.cpp) checks that contract on
+the current toolchain; run it before using a new compiler or standard library.
 
 See [docs/migration.md](docs/migration.md) for the migration guide and test matrix.
 
@@ -296,15 +297,15 @@ for the metric and alerting contract.
   MinGW defaults to the native backend and `RSM_BACKEND_STD` is opt-in. Run
   [tests/backend_contract.cpp](tests/backend_contract.cpp) on any new toolchain;
   details are in [docs/platform-notes.md](docs/platform-notes.md).
-- **Not literally `Cpp17Lockable`.** `unlock()` and `unlock_shared()` throw
+- **Not fully `Cpp17Lockable`.** `unlock()` and `unlock_shared()` throw
   `std::system_error` on misuse, while the named requirement says *Throws:
   Nothing* (`[thread.mutex.requirements.mutex]`). Generic algorithms only unlock
   what they acquired, so `std::lock`, `std::scoped_lock` and the two RAII wrappers
   work. A mismatched pair reached from a destructor calls `std::terminate`, as
   noted above.
-- **MinGW pulls in `<windows.h>`.** The default native backend includes it, and
-  that costs real compile time: 655 ms vs 207 ms for one translation unit on the
-  machine these numbers come from (3.2×). `RSM_BACKEND_STD` avoids the include
+- **MinGW pulls in `<windows.h>`.** The default native backend includes it, which
+  adds compile time: 655 ms vs 207 ms for one translation unit on the machine
+  these numbers come from (3.2×). `RSM_BACKEND_STD` avoids the include
   but is unsound on that toolchain, so there is no good way to opt out.
 
 ## Project layout
