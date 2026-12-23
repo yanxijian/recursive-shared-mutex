@@ -7,9 +7,11 @@
 [![Release](https://img.shields.io/github/v/release/yanxijian/recursive-shared-mutex?display_name=tag)](https://github.com/yanxijian/recursive-shared-mutex/releases)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://en.cppreference.com/w/cpp/17)
 
-<!-- translated-from: README.md sha256:25ce59c3dda8 -->
+<!-- translated-from: README.md sha256:cad3b7848065 -->
 
 C++17 のヘッダーオンリーな再入可能 `shared_mutex` です。入れ子になった呼び出しをすべて平坦化しなくても、コードベースを `std::recursive_mutex` から読み書きロックへ移せます。
+
+> **移行用コンポーネント。** このライブラリはコードベースを `std::recursive_mutex` から一歩ずつ移すためのもので、`std::shared_mutex` の長期的な代替ではありません。文書化された制約（TLS スロット表、256 スロット上限、スレッド親和性、モジュール境界の規則）はすべて再入可能性に由来します。可能になったら入れ子のロックを平坦化し、通常の `std::shared_mutex` に切り替えてください — [docs/roadmap.md](docs/roadmap.md) の R3 を参照。再帰ロックが不要なコードでは `std::shared_mutex` を直接使ってください。
 
 ```cpp
 #include <recursive_shared_mutex/recursive_shared_mutex.hpp>

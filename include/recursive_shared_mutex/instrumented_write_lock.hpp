@@ -23,6 +23,7 @@
 #pragma once
 
 #include <atomic>
+#include <cassert>
 #include <chrono>
 #include <cstdint>
 #include <recursive_shared_mutex/recursive_shared_mutex.hpp>
@@ -157,6 +158,9 @@ namespace rsm
 					// Only reachable if the core accounting is corrupted; the
 					// underlying exclusive lock leaks - a core-component-level
 					// failure. Swallowed to keep the destructor noexcept.
+#if !defined(NDEBUG) && !defined(RSM_NO_DEBUG_ASSERT)
+					assert(false && "instrumented_write_lock: unlock() threw; the exclusive lock is leaked");
+#endif
 				}
 				if (sink_ != nullptr)
 				{

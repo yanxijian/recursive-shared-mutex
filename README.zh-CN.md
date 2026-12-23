@@ -7,11 +7,13 @@
 [![Release](https://img.shields.io/github/v/release/yanxijian/recursive-shared-mutex?display_name=tag)](https://github.com/yanxijian/recursive-shared-mutex/releases)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://en.cppreference.com/w/cpp/17)
 
-<!-- translated-from: README.md sha256:25ce59c3dda8 -->
+<!-- translated-from: README.md sha256:cad3b7848065 -->
 
 
 C++17 单头文件的递归 `shared_mutex`。它让代码库可以从 `std::recursive_mutex` 迁移到读写锁，
 而不用先把所有嵌套调用拍平。
+
+> **过渡组件。** 本库用于把代码库逐步从 `std::recursive_mutex` 迁移出去，而不是作为 `std::shared_mutex` 的长期替代品。文档中的每一项约束（TLS 槽表、256 个槽位上限、线程亲和性、跨模块规则）都源于递归本身。条件允许时应拍平嵌套加锁，并换成普通的 `std::shared_mutex`——见 [docs/roadmap.zh-CN.md](docs/roadmap.zh-CN.md) R3。如果代码不需要递归加锁，请直接使用 `std::shared_mutex`。
 
 ```cpp
 #include <recursive_shared_mutex/recursive_shared_mutex.hpp>

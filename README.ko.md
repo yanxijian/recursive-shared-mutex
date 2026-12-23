@@ -7,9 +7,11 @@
 [![Release](https://img.shields.io/github/v/release/yanxijian/recursive-shared-mutex?display_name=tag)](https://github.com/yanxijian/recursive-shared-mutex/releases)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)](https://en.cppreference.com/w/cpp/17)
 
-<!-- translated-from: README.md sha256:25ce59c3dda8 -->
+<!-- translated-from: README.md sha256:cad3b7848065 -->
 
 C++17 헤더 온리 재진입 가능 `shared_mutex`입니다. 중첩된 호출을 모두 펼치지 않고도 코드베이스를 `std::recursive_mutex`에서 읽기/쓰기 잠금으로 옮길 수 있습니다.
+
+> **전환용 컴포넌트.** 이 라이브러리는 코드베이스를 `std::recursive_mutex`에서 한 단계씩 옮기기 위한 것이며 `std::shared_mutex`의 장기적인 대체재가 아닙니다. 문서화된 모든 제약(TLS 슬롯 표, 256슬롯 상한, 스레드 친화성, 모듈 경계 규칙)은 재귀 가능성 자체에서 비롯됩니다. 여유가 될 때 중첩 잠금을 평탄화하고 일반 `std::shared_mutex`로 전환하세요 — [docs/roadmap.md](docs/roadmap.md)의 R3를 참고하세요. 재귀 잠금이 필요 없다면 `std::shared_mutex`를 바로 쓰세요.
 
 ```cpp
 #include <recursive_shared_mutex/recursive_shared_mutex.hpp>
